@@ -281,6 +281,38 @@
   .seg button { padding: 2px 10px; font-size: 11px; border-radius: 999px; }
   .canvas-card-head { gap: 8px; }
   #quadHint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+
+  /* 데스크톱: 박스 래퍼는 투명(기존 배치 유지) */
+  .ctrl-box { display: contents; }
+
+  /* 모바일: 스택 / 영역 / 수정 — 각각 한 줄 박스, 한 화면에 모두 표시, 줄마다 횡스크롤 */
+  @media (max-width: 900px) {
+    .sidebar-right {
+      flex-direction: column; align-items: stretch; gap: 6px; height: auto; max-height: none;
+      overflow: visible; flex-shrink: 0;
+      padding: 0 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+    .ctrl-box {
+      display: flex; flex-direction: row; gap: 8px; flex-shrink: 0;
+      overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+      background: rgba(18, 20, 26, 0.55); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 5px 6px; scrollbar-width: none;
+    }
+    .ctrl-box::-webkit-scrollbar { display: none; }
+    .ctrl-section { flex: 0 0 auto; background: none; border: 0; padding: 0; }
+    .knob-grid { display: flex; gap: 6px; --knob-size: 28px; }
+    .knob-grid .kbx { flex: 0 0 60px; width: 60px; touch-action: pan-x; }
+
+    .stack-strip { padding-bottom: 0; border-top: 0; background: transparent; padding: 6px 8px 6px; }
+    .stack-strip-head { display: none; }
+    .stack-strip-body {
+      background: rgba(18, 20, 26, 0.55); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+    }
+    .stack-list { min-height: 0; padding: 5px 8px; }
+  }
+  @media (max-width: 900px) and (max-height: 560px) {
+    .sidebar-right { max-height: 45dvh; overflow-y: auto; }
+  }
 </style>
 </head>
 <body>
@@ -373,11 +405,12 @@
     </main>
 
     <aside class="sidebar-right">
-      <section class="ctrl-section"><div class="knob-grid" id="regionKnobs"></div></section>
-      <section class="ctrl-section"><div class="knob-grid" id="xfKnobs"></div></section>
-      <section class="ctrl-section"><div class="knob-grid" id="toneKnobs"></div></section>
+      <div class="ctrl-box"><section class="ctrl-section"><div class="knob-grid" id="regionKnobs"></div></section>
+      <section class="ctrl-section"><div class="knob-grid" id="xfKnobs"></div></section></div>
+      <div class="ctrl-box"><section class="ctrl-section"><div class="knob-grid" id="toneKnobs"></div></section></div>
     </aside>
   </div>
+
 </div>
 
 <div id="toast"></div>
@@ -632,33 +665,86 @@
     return bestAngle;
   }
 
+  // 출력 이미지 안의 선(글줄·수평선·테두리)이 얼마나 기울었는지 추정 (도 단위, +는 시계방향 기울기)
+  function boxBlur(src, w, h, r) {
+    const tmp = new Float32Array(w * h), out = new Float32Array(w * h), n = 2 * r + 1;
+    for (let y = 0; y < h; y++) {
+      let acc = 0;
+      for (let x = -r; x <= r; x++) acc += src[y * w + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) {
+        tmp[y * w + x] = acc / n;
+        acc += src[y * w + Math.min(w - 1, x + r + 1)] - src[y * w + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) {
+        out[y * w + x] = acc / n;
+        acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+      }
+    }
+    return out;
+  }
+
+  function tiltFromGray(g0, w, h) {
+    // 계단 현상 때문에 각도가 0°로 쏠리지 않도록 먼저 부드럽게 만든 뒤 기울기를 잰다
+    const g = boxBlur(boxBlur(g0, w, h, 2), w, h, 2);
+    const RANGE = 20, STEP = 0.2, NB = Math.round((RANGE * 2) / STEP);
+    const hist = new Float32Array(NB);
+    const margin = Math.max(2, Math.round(Math.min(w, h) * 0.03));
+    let total = 0;
+    for (let y = margin; y < h - margin; y++) {
+      for (let x = margin; x < w - margin; x++) {
+        const i = y * w + x;
+        const gx = (g[i - w + 1] + 2 * g[i + 1] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - 1] + g[i + w - 1]);
+        const gy = (g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - w] + g[i - w + 1]);
+        const mag = Math.hypot(gx, gy);
+        if (mag < 30) continue;
+        let deg = (Math.atan2(gy, gx) * 180) / Math.PI;
+        deg -= 90 * Math.round(deg / 90);               // 가로선/세로선 모두 같은 기준(-45~45)으로 접기
+        if (deg < -RANGE || deg >= RANGE) continue;
+        hist[Math.min(NB - 1, Math.floor((deg + RANGE) / STEP))] += mag;
+        total += mag;
+      }
+    }
+    if (total <= 0) return null;
+    const W = 5, sm = new Float32Array(NB);
+    for (let i = 0; i < NB; i++) { let acc = 0; for (let k = -W; k <= W; k++) { const j = i + k; if (j >= 0 && j < NB) acc += hist[j]; } sm[i] = acc; }
+    let best = 0, mean = 0;
+    for (let i = 0; i < NB; i++) { mean += sm[i]; if (sm[i] > sm[best]) best = i; }
+    mean /= NB;
+    if (sm[best] < mean * 1.6) return null;              // 뚜렷한 기준선이 없음
+    let num = 0, den = 0;
+    for (let k = -W; k <= W; k++) { const j = best + k; if (j >= 0 && j < NB) { num += hist[j] * ((j + 0.5) * STEP - RANGE); den += hist[j]; } }
+    return den > 0 ? num / den : null;
+  }
+
+  function estimateContentTiltDeg(canvas) {
+    const sc = Math.min(1, 520 / Math.max(canvas.width, canvas.height));
+    const w = Math.max(32, Math.round(canvas.width * sc)), h = Math.max(32, Math.round(canvas.height * sc));
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+    const ctx = tmp.getContext('2d'); ctx.drawImage(canvas, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const g = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) g[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return tiltFromGray(g, w, h);
+  }
+
+  // 자동수평: 영역 안의 이미지 내용이 삐뚤어진 만큼 회전시켜 출력 이미지를 수직·수평으로 반듯하게
   function autoLevelCurrentItem() {
     const it = currentItem();
     if (!it) { toast('사진이 없습니다'); return; }
     autoLevelRunning = true; refreshAllKnobs();
     try {
-      const q = it.quad;
-      const norm = a => Math.atan2(Math.sin(a), Math.cos(a));
-      const topDeg = (Math.atan2(q[1].y - q[0].y, q[1].x - q[0].x) * 180) / Math.PI;
-      const botDeg = (Math.atan2(q[2].y - q[3].y, q[2].x - q[3].x) * 180) / Math.PI;
-      const quadSkewDeg = norm(((topDeg + botDeg) / 2) * Math.PI / 180) * 180 / Math.PI;
-      const scanSkewDeg = estimateScanDeskewDeg(it.srcCanvas);
-      const targetSkew = Math.abs(quadSkewDeg) > 0.35 ? quadSkewDeg : scanSkewDeg;
-      if (Math.abs(targetSkew) < 0.25 && Math.abs(it.deskewDeg || 0) < 0.25) {
-        toast('이미 수평 상태입니다'); return;
-      }
-      pushUndo(); markCustom(it);
-      const cx = q.reduce((s, p) => s + p.x, 0) / 4;
-      const cy = q.reduce((s, p) => s + p.y, 0) / 4;
-      const rad = (-quadSkewDeg * Math.PI) / 180;
-      const cos = Math.cos(rad), sin = Math.sin(rad);
-      it.quad = q.map(p => {
-        const dx = p.x - cx, dy = p.y - cy;
-        return { x: clamp(cx + dx * cos - dy * sin, 0, it.w), y: clamp(cy + dx * sin + dy * cos, 0, it.h) };
-      });
-      it.deskewDeg = clamp((it.deskewDeg || 0) - scanSkewDeg, -15, 15);
+      const tilt = estimateContentTiltDeg(computeOutputCanvas(it, false));
+      if (tilt === null) { toast('수평 기준이 될 선을 찾지 못했습니다'); return; }
+      if (Math.abs(tilt) < 0.2) { toast('이미 수평입니다'); return; }
+      const next = clamp(Math.round(((effTf(it).rot || 0) - tilt) * 10) / 10, -45, 45);
+      lastTfUndo = 0;
+      setTf('rot', next);
       drawPreview();
-      toast(`스캔 수평 보정 완료 (영역 ${quadSkewDeg.toFixed(1)}°, 문서 ${scanSkewDeg.toFixed(1)}°)`);
+      toast(`자동수평: ${tilt > 0 ? '+' : ''}${tilt.toFixed(1)}° 보정 (회전 ${next > 0 ? '+' : ''}${next}°)`);
     } finally {
       autoLevelRunning = false; refreshAllKnobs();
     }
@@ -765,7 +851,7 @@
     });
     createKnob({
       parent: rp, label: '자동수평', type: 'action', isOn: () => autoLevelRunning,
-      statusText: () => { const d = currentItem()?.deskewDeg || 0; return d ? `${d > 0 ? '+' : ''}${d.toFixed(1)}°` : 'OFF'; },
+      statusText: () => '실행',
       isEnabled: () => !!currentItem(), onAction: autoLevelCurrentItem
     });
     createKnob({
