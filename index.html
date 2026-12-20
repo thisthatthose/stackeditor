@@ -230,6 +230,52 @@
     padding: 8px 14px; border-radius: 999px; font-size: 12px; opacity: 0; pointer-events: none; transition: all 0.2s ease; z-index: 999;
   }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ===== 반응형 보강: 폰/태블릿/모니터 ===== */
+  html, body { height: 100%; }
+  .app { height: 100vh; height: 100dvh; width: 100%; }
+  .status-pill { white-space: nowrap; flex-shrink: 0; }
+  .transport { height: auto; min-height: 46px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; }
+  .transport-group { flex-wrap: nowrap; }
+
+  @media (max-width: 900px) {
+    header {
+      height: auto; flex-wrap: wrap; row-gap: 6px;
+      padding: calc(env(safe-area-inset-top, 0px) + 6px) max(10px, env(safe-area-inset-left, 0px)) 6px max(10px, env(safe-area-inset-right, 0px));
+    }
+    .brand { order: 1; flex: 1 1 auto; }
+    .hdr-actions { display: contents; }
+    .hdr-actions > * { order: 3; }
+    .hdr-actions #btnOpenFiles, .hdr-actions #btnOpenFolder, .hdr-actions #btnReset { order: 2; padding: 5px 9px; }
+    #btnExportHeader { order: 2; }
+    .hdr-sel { order: 4; flex: 1 1 22%; min-width: 0; }
+    .hdr-sel select { width: 100%; max-width: none; }
+    header h1 { font-size: 14px; }
+
+    .workspace { display: flex; flex-direction: column; }
+    .stage { flex: 1 1 0; min-height: 0; }
+    .canvas-grid { padding: 6px; }
+    .canvas-card { min-height: 140px; }
+
+    .transport { padding: 5px 8px; gap: 6px; justify-content: center; }
+    .transport button { padding: 5px 9px; font-size: 11px; }
+    .transport-group { gap: 5px; }
+
+    .stack-strip-head { padding: 4px 10px; }
+    .stack-list { min-height: 0; padding: 6px 10px; }
+    .thumb-item { flex-basis: 84px; }
+    .thumb-img-wrap { height: 40px; }
+    .stack-strip-tools { padding: 6px 0 6px 8px; --knob-size: 28px; }
+    .stack-strip-tools .kbx { width: 64px; }
+
+    .sidebar-right { max-height: 36dvh; padding: 6px max(6px, env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)); gap: 6px; flex-shrink: 0; }
+    .knob-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); --knob-size: clamp(26px, 8vw, 36px); gap: 4px; }
+  }
+
+  @media (max-height: 520px) and (max-width: 900px) {
+    .sidebar-right { max-height: 46dvh; }
+    .stack-strip-head { display: none; }
+  }
 </style>
 </head>
 <body>
