@@ -313,7 +313,61 @@
   @media (max-width: 900px) and (max-height: 560px) {
     .sidebar-right { max-height: 45dvh; overflow-y: auto; }
   }
+
+  /* ===== 가로모드: 좌측 = 디스플레이만, 우측 = 스택목록 + 조작 + 컨트롤 ===== */
+  .side-top { display: none; }
+  @media (orientation: landscape) {
+    .workspace {
+      display: grid; grid-template-columns: minmax(0, 1fr) clamp(290px, 40vw, 460px); grid-template-rows: minmax(0, 1fr);
+      padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+    }
+    .stage { flex: none; min-width: 0; min-height: 0; }
+    .canvas-grid { padding: 6px; }
+    .canvas-card { min-height: 0; }
+    .sidebar-right {
+      display: flex; flex-direction: column; border-left: 1px solid var(--border); border-top: 0;
+      height: 100%; max-height: none; min-height: 0; overflow-y: auto; overflow-x: hidden;
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)); gap: 6px; flex-shrink: 1;
+    }
+    .side-top { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+    .side-top .stack-strip { padding: 0; border: 0; background: none; }
+    .side-top .stack-strip-head { display: none; }
+    .side-top .stack-strip-body {
+      background: rgba(18, 20, 26, 0.55); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+    }
+    .side-top .stack-list { min-height: 0; padding: 6px 8px; }
+    .side-top .thumb-item { flex-basis: 84px; }
+    .side-top .thumb-img-wrap { height: 44px; }
+    .side-top .transport {
+      min-height: 0; padding: 5px 6px; gap: 5px; row-gap: 5px; justify-content: center;
+      background: rgba(18, 20, 26, 0.55); border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    .side-top .transport-group { gap: 5px; flex-wrap: wrap; justify-content: center; }
+    .side-top .transport button { padding: 5px 8px; font-size: 11px; }
+  }
+  /* 가로 + 넓은 화면(PC/태블릿): 스택목록은 격자로 펼쳐 세로 스크롤 */
+  @media (orientation: landscape) and (min-width: 901px) {
+    .side-top .stack-list { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; max-height: min(34dvh, 280px); align-content: flex-start; }
+    .side-top .thumb-item { flex: 0 0 calc(33.333% - 6px); }
+    .side-top .thumb-img-wrap { height: 52px; }
+  }
+  /* 가로 + 낮은 화면(폰 가로): 헤더를 한 줄로 얇게 */
+  @media (orientation: landscape) and (max-height: 520px) {
+    header {
+      height: auto; min-height: 38px; flex-wrap: nowrap; row-gap: 0;
+      padding: calc(env(safe-area-inset-top, 0px) + 3px) max(10px, env(safe-area-inset-right, 0px)) 3px max(10px, env(safe-area-inset-left, 0px));
+    }
+    .hdr-actions { display: flex; }
+    .hdr-actions > *, .hdr-actions #btnOpenFiles, .hdr-actions #btnOpenFolder, .hdr-actions #btnReset, #btnExportHeader { order: 0; }
+    .brand { order: 0; flex: 0 0 auto; }
+    .hdr-sel { order: 0; flex: 0 0 auto; }
+    .hdr-sel select { width: auto; max-width: 96px; }
+    header h1 { font-size: 13px; }
+    .brand-logo { width: 22px; height: 22px; font-size: 12px; }
+    .canvas-card-head { height: 26px; }
+  }
 </style>
+
 </head>
 <body>
 <div class="app" id="app">
@@ -379,14 +433,14 @@
 
       <div class="transport">
         <div class="transport-group">
-          <button id="btnPrev">← 이전 사진</button>
-          <button id="btnNext">다음 사진 →</button>
+          <button id="btnPrev">← 이전</button>
+          <button id="btnNext">다음 →</button>
           <button id="btnUndo">취소</button>
           <button id="btnBefore">비교</button>
         </div>
         <div class="status-pill" id="statusPill">0 / 0</div>
         <div class="transport-group">
-          <button id="btnSaveCurrent">현재 사진 저장</button>
+          <button id="btnSaveCurrent">현재 저장</button>
         </div>
       </div>
 
@@ -405,6 +459,7 @@
     </main>
 
     <aside class="sidebar-right">
+      <div class="side-top" id="sideTop"></div>
       <div class="ctrl-box"><section class="ctrl-section"><div class="knob-grid" id="regionKnobs"></div></section>
       <section class="ctrl-section"><div class="knob-grid" id="xfKnobs"></div></section></div>
       <div class="ctrl-box"><section class="ctrl-section"><div class="knob-grid" id="toneKnobs"></div></section></div>
@@ -434,6 +489,12 @@
     contrast: 0,
     flatten: 0,
     sharpness: 0,
+    saturation: 0,
+    highlights: 0,
+    shadows: 0,
+    warmth: 0,
+    clarity: 0,
+    fill: 'white',
     threshold: 140,
     outSize: 'orig',
     outFormat: 'PNG',
@@ -457,6 +518,7 @@
   let viewMode = 'edit';
   let lastTfUndo = 0;
   let lastPvItem = null;
+  let showGrid = false;
 
   const $ = id => document.getElementById(id);
   const previewCanvas = $('preview');
@@ -498,6 +560,12 @@
       st.contrast = clamp(Number(st.contrast) || 0, -100, 100);
       st.flatten = clamp(Number(st.flatten) || 0, 0, 100);
       st.sharpness = clamp(Number(st.sharpness) || 0, 0, 100);
+      st.saturation = clamp(Number(st.saturation) || 0, -100, 100);
+      st.highlights = clamp(Number(st.highlights) || 0, -100, 100);
+      st.shadows = clamp(Number(st.shadows) || 0, -100, 100);
+      st.warmth = clamp(Number(st.warmth) || 0, -100, 100);
+      st.clarity = clamp(Number(st.clarity) || 0, 0, 100);
+      if (!['white', 'black', 'edge', 'clear'].includes(st.fill)) st.fill = 'white';
       st.pdfMargin = clamp(Number(st.pdfMargin) || 0, 0, 10);
       st.imgGap = clamp(Number(st.imgGap) || 0, 0, 10);
       return st;
@@ -512,19 +580,19 @@
   ];
 
   /* ===== 변환(기울이기/회전/반전) ===== */
-  const newTf = () => ({ v: 0, h: 0, rot: 0, r90: 0, flip: 0 });
+  const newTf = () => ({ v: 0, h: 0, rot: 0, sc: 0, r90: 0, flip: 0 });
   const effTf = it => {
     if (!it) return newTf();
     if (items[0] && items[0] !== it && !it.custom) return items[0].tf || newTf();
     return it.tf || (it.tf = newTf());
   };
-  const tfActive = it => { const t = effTf(it); return !!(t.v || t.h || t.rot || t.r90 || t.flip); };
+  const tfActive = it => { const t = effTf(it); return !!(t.v || t.h || t.rot || t.sc || t.r90 || t.flip); };
 
   // 사용자가 지정한 영역(quad)에 기울이기·회전·90°·반전을 적용한 "실제 출력 영역"
   function effectiveQuad(it) {
     const t = effTf(it);
     let out = it.quad.map(p => ({ x: p.x, y: p.y }));
-    if (t.v || t.h || t.rot) {
+    if (t.v || t.h || t.rot || t.sc) {
       const q = out;
       const cx = q.reduce((s, p) => s + p.x, 0) / 4, cy = q.reduce((s, p) => s + p.y, 0) / 4;
       let ux = (q[1].x - q[0].x) + (q[2].x - q[3].x), uy = (q[1].y - q[0].y) + (q[2].y - q[3].y);
@@ -535,11 +603,12 @@
       const hh = Math.max(1e-6, ...co.map(c => Math.abs(c.b)));
       const kv = (t.v / 100) * 0.5, kh = (t.h / 100) * 0.5;
       const rad = (-t.rot * Math.PI) / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+      const z = 1 / (1 + (t.sc || 0) / 100);
       out = co.map(c => {
         const a1 = c.a * (1 + kv * (c.b / hh));
         const b1 = c.b * (1 + kh * (c.a / hw));
         const a2 = a1 * cs - b1 * sn, b2 = a1 * sn + b1 * cs;
-        return { x: cx + a2 * ux + b2 * vx, y: cy + a2 * uy + b2 * vy };
+        return { x: cx + (a2 * ux + b2 * vx) * z, y: cy + (a2 * uy + b2 * vy) * z };
       });
     }
     for (let i = 0; i < (t.r90 || 0); i++) out = [out[3], out[0], out[1], out[2]];
@@ -825,8 +894,10 @@
   }
   const refreshAllKnobs = () => knobUpdaters.forEach(fn => fn());
 
+  const TONE_ZERO = { brightness: 0, contrast: 0, flatten: 0, sharpness: 0, saturation: 0, highlights: 0, shadows: 0, warmth: 0, clarity: 0 };
   const PRESETS = [
     { name: '원본', colorMode: 'color', brightness: 0, contrast: 0, flatten: 0, sharpness: 0 },
+    { name: '사진 보정', colorMode: 'color', brightness: 4, contrast: 12, saturation: 16, highlights: -18, shadows: 22, clarity: 24, sharpness: 12 },
     { name: '컬러 스캔', colorMode: 'color', brightness: 12, contrast: 24, flatten: 40, sharpness: 30 },
     { name: '흑백 문서', colorMode: 'gray', brightness: 15, contrast: 32, flatten: 50, sharpness: 40 },
     { name: '순수 흑백', colorMode: 'bw', brightness: 10, contrast: 45, flatten: 60, sharpness: 45, threshold: 150 }
@@ -848,6 +919,10 @@
         $('quadHint').textContent = '4개 꼭짓점을 차례로 클릭 (0/4) · Esc 취소';
         previewCanvas.style.cursor = 'crosshair'; drawPreview();
       }
+    });
+    createKnob({
+      parent: rp, label: '자동영역', type: 'action', statusText: () => '실행',
+      isEnabled: () => !!currentItem(), onAction: autoDetectRegion
     });
     createKnob({
       parent: rp, label: '자동수평', type: 'action', isOn: () => autoLevelRunning,
@@ -881,16 +956,31 @@
       }
     });
     const tp = $('toneKnobs');
-    createKnob({ parent: tp, label: '밝기', type: 'range', min: -100, max: 100, step: 1, defaultValue: 0, getValue: () => settings.brightness, setValue: v => { settings.brightness = v; saveSettings(); } });
-    createKnob({ parent: tp, label: '대비', type: 'range', min: -100, max: 100, step: 1, defaultValue: 0, getValue: () => settings.contrast, setValue: v => { settings.contrast = v; saveSettings(); } });
-    createKnob({ parent: tp, label: '배경평탄', type: 'range', min: 0, max: 100, step: 1, defaultValue: 0, getValue: () => settings.flatten, setValue: v => { settings.flatten = v; saveSettings(); } });
-    createKnob({ parent: tp, label: '선명도', type: 'range', min: 0, max: 100, step: 1, defaultValue: 0, getValue: () => settings.sharpness, setValue: v => { settings.sharpness = v; saveSettings(); } });
+    const fmtSigned = v => `${v > 0 ? '+' : ''}${v}`;
+    const toneKnob = (label, key, min, max, fmt) => createKnob({
+      parent: tp, label, type: 'range', min, max, step: 1, defaultValue: 0, format: fmt,
+      getValue: () => settings[key], setValue: v => { settings[key] = v; saveSettings(); }
+    });
+    toneKnob('밝기', 'brightness', -100, 100, fmtSigned);
+    toneKnob('대비', 'contrast', -100, 100, fmtSigned);
+    toneKnob('채도', 'saturation', -100, 100, fmtSigned);
+    toneKnob('하이라이트', 'highlights', -100, 100, fmtSigned);
+    toneKnob('그림자', 'shadows', -100, 100, fmtSigned);
+    toneKnob('따뜻함', 'warmth', -100, 100, fmtSigned);
+    toneKnob('명료도', 'clarity', 0, 100);
+    toneKnob('선명도', 'sharpness', 0, 100);
+    toneKnob('배경평탄', 'flatten', 0, 100);
+    createKnob({
+      parent: tp, label: '자동보정', type: 'action', statusText: () => '실행',
+      isEnabled: () => !!currentItem(), onAction: autoTone
+    });
     createKnob({
       parent: tp, label: '프리셋', type: 'action', statusText: () => PRESETS[presetIdx].name,
       onAction: () => {
         presetIdx = (presetIdx + 1) % PRESETS.length;
         const p = PRESETS[presetIdx];
-        settings = { ...settings, ...p, threshold: p.threshold ?? settings.threshold };
+        pushUndo();
+        settings = { ...settings, ...TONE_ZERO, ...p, threshold: p.threshold ?? settings.threshold };
         saveSettings(); refreshAllKnobs(); drawPreview(); toast(`프리셋: ${p.name}`);
       }
     });
@@ -911,6 +1001,11 @@
     createKnob({
       parent: xp, label: '회전', type: 'range', min: -45, max: 45, step: 0.5, defaultValue: 0, format: fmtDeg,
       getValue: () => effTf(cur()).rot, setValue: v => setTf('rot', v)
+    });
+    createKnob({
+      parent: xp, label: '확대', type: 'range', min: -50, max: 100, step: 1, defaultValue: 0,
+      format: v => `${v > 0 ? '+' : ''}${v}%`,
+      getValue: () => effTf(cur()).sc || 0, setValue: v => setTf('sc', v)
     });
     createKnob({
       parent: xp, label: '90°회전', type: 'action',
@@ -934,8 +1029,17 @@
         toast('꼭짓점을 자유롭게 드래그하세요');
       }
     });
+    createKnob({
+      parent: xp, label: '빈영역', type: 'option', defaultValue: 'white',
+      options: [{ value: 'white', text: '흰색' }, { value: 'black', text: '검정' }, { value: 'edge', text: '늘리기' }, { value: 'clear', text: '투명' }],
+      getValue: () => settings.fill, setValue: v => { settings.fill = v; saveSettings(); if (viewMode !== 'result' && currentItem()) setView('result'); }
+    });
+    createKnob({
+      parent: xp, label: '격자', type: 'action', isOn: () => showGrid, onText: 'ON',
+      onAction: () => { showGrid = !showGrid; if (showGrid && currentItem()) setView('result'); drawPreview(); }
+    });
     // 90°회전 노브는 현재 각도를 값으로 보여준다
-    const rotKnob = xp.children[3];
+    const rotKnob = xp.children[4];
     const rotVal = rotKnob.querySelector('.knob-value');
     knobUpdaters.push(() => {
       const r = cur() ? effTf(cur()).r90 * 90 : 0;
@@ -1114,6 +1218,149 @@
     return srcData;
   }
 
+  // ===== 자동영역: 문서/피사체를 배경과 분리해 네 꼭짓점을 찾는다 =====
+  function detectDocQuad(srcCanvas) {
+    const sc = Math.min(1, 360 / Math.max(srcCanvas.width, srcCanvas.height));
+    const w = Math.max(32, Math.round(srcCanvas.width * sc)), h = Math.max(32, Math.round(srcCanvas.height * sc));
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+    const tctx = tmp.getContext('2d'); tctx.drawImage(srcCanvas, 0, 0, w, h);
+    const d = tctx.getImageData(0, 0, w, h).data;
+    const g0 = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) g0[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const g = boxBlur(g0, w, h, 2);
+    // Otsu 임계값
+    const hist = new Float64Array(256);
+    for (let i = 0; i < g.length; i++) hist[clamp(Math.round(g[i]), 0, 255)]++;
+    const total = g.length; let sumAll = 0;
+    for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+    let wB = 0, sumB = 0, bestVar = -1, thr = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t]; if (!wB) continue;
+      const wF = total - wB; if (!wF) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+      const v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > bestVar) { bestVar = v; thr = t; }
+    }
+    // 테두리에 많이 닿는 쪽이 배경, 나머지가 피사체
+    const m = Math.max(2, Math.round(Math.min(w, h) * 0.03));
+    let bAbove = 0, bTotal = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (x < m || x >= w - m || y < m || y >= h - m) { bTotal++; if (g[y * w + x] > thr) bAbove++; }
+    }
+    const fgAbove = bAbove / bTotal < 0.5;
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < mask.length; i++) mask[i] = ((g[i] > thr) === fgAbove) ? 1 : 0;
+    // 가장 큰 연결 영역
+    const label = new Int32Array(w * h), stack = new Int32Array(w * h);
+    let bestLabel = 0, bestSize = 0, lab = 0;
+    for (let s = 0; s < mask.length; s++) {
+      if (!mask[s] || label[s]) continue;
+      lab++; let sp = 0, size = 0; stack[sp++] = s; label[s] = lab;
+      while (sp) {
+        const p = stack[--sp]; size++;
+        const x = p % w, y = (p / w) | 0;
+        if (x > 0 && mask[p - 1] && !label[p - 1]) { label[p - 1] = lab; stack[sp++] = p - 1; }
+        if (x < w - 1 && mask[p + 1] && !label[p + 1]) { label[p + 1] = lab; stack[sp++] = p + 1; }
+        if (y > 0 && mask[p - w] && !label[p - w]) { label[p - w] = lab; stack[sp++] = p - w; }
+        if (y < h - 1 && mask[p + w] && !label[p + w]) { label[p + w] = lab; stack[sp++] = p + w; }
+      }
+      if (size > bestSize) { bestSize = size; bestLabel = lab; }
+    }
+    if (bestSize < w * h * 0.08) return null;
+    let tl = null, tr = null, br = null, bl = null, sTL = Infinity, sBR = -Infinity, dTR = -Infinity, dBL = Infinity;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (label[y * w + x] !== bestLabel) continue;
+      const s = x + y, df = x - y;
+      if (s < sTL) { sTL = s; tl = { x, y }; }
+      if (s > sBR) { sBR = s; br = { x, y }; }
+      if (df > dTR) { dTR = df; tr = { x: x + 1, y }; }
+      if (df < dBL) { dBL = df; bl = { x, y: y + 1 }; }
+    }
+    br = { x: br.x + 1, y: br.y + 1 };
+    const kx = srcCanvas.width / w, ky = srcCanvas.height / h;
+    const q = [tl, tr, br, bl].map(p => ({ x: clamp(p.x * kx, 0, srcCanvas.width), y: clamp(p.y * ky, 0, srcCanvas.height) }));
+    // 비정상 도형 걸러내기 (신발끈 공식)
+    let area = 0; for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; area += a.x * b.y - b.x * a.y; }
+    if (Math.abs(area) / 2 < srcCanvas.width * srcCanvas.height * 0.06) return null;
+    return q;
+  }
+
+  function autoDetectRegion() {
+    const it = currentItem(); if (!it) { toast('사진이 없습니다'); return; }
+    const q = detectDocQuad(it.srcCanvas);
+    if (!q) { toast('영역을 찾지 못했습니다 · 직접 지정해 주세요'); return; }
+    pushUndo(); markCustom(it); it.quad = q;
+    fourPointMode = false; previewCanvas.style.cursor = '';
+    setView('edit'); drawPreview(); toast('자동영역: 꼭짓점을 확인하고 필요하면 드래그하세요');
+  }
+
+  // ===== 자동보정: 밝기 분포를 늘려 밝기/대비를 맞춘다 =====
+  function autoTone() {
+    const it = currentItem(); if (!it) { toast('사진이 없습니다'); return; }
+    const keep = settings;
+    settings = { ...settings, ...TONE_ZERO, colorMode: 'color' };
+    let c;
+    try { c = computeOutputCanvas(it, false); } finally { settings = keep; }
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const hist = new Float64Array(256); let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 255) continue;
+      hist[clamp(Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]), 0, 255)]++; n++;
+    }
+    if (!n) return;
+    let acc = 0, lo = 0, hi = 255;
+    for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= n * 0.005) { lo = i; break; } }
+    acc = 0;
+    for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= n * 0.005) { hi = i; break; } }
+    if (hi - lo < 24) { toast('보정할 범위가 부족합니다'); return; }
+    const f = clamp(255 / (hi - lo), 1, 2.2);
+    const cVal = clamp(Math.round((255 * 259 * (f - 1)) / (259 + 255 * f)), -100, 100);
+    const bVal = clamp(Math.round((128 - (lo + hi) / 2) / 2.55), -100, 100);
+    pushUndo();
+    settings.contrast = cVal; settings.brightness = bVal; saveSettings();
+    refreshAllKnobs(); drawPreview();
+    toast(`자동보정: 밝기 ${bVal > 0 ? '+' : ''}${bVal}, 대비 ${cVal > 0 ? '+' : ''}${cVal}`);
+  }
+
+  // 명료도(로컬 대비): 흐린 밝기와의 차이를 키워 질감을 살린다
+  function applyClarity(imgData, w, h, amt) {
+    if (amt <= 0) return;
+    const dd = imgData.data, lum = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < dd.length; i += 4, p++) lum[p] = 0.299 * dd[i] + 0.587 * dd[i + 1] + 0.114 * dd[i + 2];
+    const r = Math.max(3, Math.round(Math.min(w, h) / 40));
+    const blur = boxBlur(boxBlur(lum, w, h, r), w, h, r);
+    const k = (amt / 100) * 1.4;
+    for (let i = 0, p = 0; i < dd.length; i += 4, p++) {
+      if (dd[i + 3] === 0) continue;
+      const diff = (lum[p] - blur[p]) * k;
+      dd[i] = clamp(dd[i] + diff, 0, 255); dd[i + 1] = clamp(dd[i + 1] + diff, 0, 255); dd[i + 2] = clamp(dd[i + 2] + diff, 0, 255);
+    }
+  }
+
+  function drawGridOverlay(x, y, w, h) {
+    pCtx.save();
+    pCtx.strokeStyle = 'rgba(255,255,255,0.35)'; pCtx.lineWidth = 1;
+    pCtx.beginPath();
+    for (let i = 1; i < 8; i++) {
+      pCtx.moveTo(x + (w * i) / 8, y); pCtx.lineTo(x + (w * i) / 8, y + h);
+      pCtx.moveTo(x, y + (h * i) / 8); pCtx.lineTo(x + w, y + (h * i) / 8);
+    }
+    pCtx.stroke();
+    pCtx.strokeStyle = 'rgba(25,224,255,0.7)';
+    pCtx.beginPath();
+    pCtx.moveTo(x + w / 2, y); pCtx.lineTo(x + w / 2, y + h);
+    pCtx.moveTo(x, y + h / 2); pCtx.lineTo(x + w, y + h / 2);
+    pCtx.stroke();
+    pCtx.restore();
+  }
+
+  const flatJpeg = canvas => {
+    const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0);
+    return c.toDataURL('image/jpeg', 0.92);
+  };
+
   function computeOutputCanvas(it, forExport = false) {
     syncFollowers();
     const qFull = effectiveQuad(it);
@@ -1164,6 +1411,10 @@
     const cVal = clamp(settings.contrast, -100, 100);
     const contrastF = (259 * (cVal + 255)) / (255 * (259 - cVal));
     const flattenAmt = settings.flatten / 100;
+    const satF = 1 + settings.saturation / 100;
+    const shAmt = settings.shadows / 100, hiAmt = settings.highlights / 100;
+    const warmAmt = settings.warmth / 100;
+    const fillMode = settings.fill;
 
     for (let y = 0; y < outH; y++) {
       for (let x = 0; x < outW; x++) {
@@ -1171,7 +1422,7 @@
         const fx = (H[0] * x + H[1] * y + H[2]) / denom;
         const fy = (H[3] * x + H[4] * y + H[5]) / denom;
         const di = (y * outW + x) * 4;
-        if (fx >= -0.5 && fx < W - 0.5 && fy >= -0.5 && fy < SH - 0.5) {
+        if (fillMode === 'edge' || (fx >= -0.5 && fx < W - 0.5 && fy >= -0.5 && fy < SH - 0.5)) {
           const px = fx < 0 ? 0 : (fx > W - 1 ? W - 1 : fx);
           const py = fy < 0 ? 0 : (fy > SH - 1 ? SH - 1 : fy);
           const x0 = px | 0, y0 = py | 0;
@@ -1189,12 +1440,22 @@
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
             if (lum > 140) { const lift = (255 - lum) * flattenAmt * 0.65; r += lift; g += lift; b += lift; }
           }
+          if (shAmt || hiAmt) {
+            const l0 = clamp(0.299 * r + 0.587 * g + 0.114 * b, 0, 255) / 255;
+            const dS = shAmt * (1 - l0) * (1 - l0) * 90, dH = hiAmt * l0 * l0 * 90, dd2 = dS + dH;
+            r += dd2; g += dd2; b += dd2;
+          }
+          if (satF !== 1) { const l1 = 0.299 * r + 0.587 * g + 0.114 * b; r = l1 + (r - l1) * satF; g = l1 + (g - l1) * satF; b = l1 + (b - l1) * satF; }
+          if (warmAmt) { r += warmAmt * 30; g += warmAmt * 6; b -= warmAmt * 30; }
           if (settings.colorMode === 'gray') { const gray = 0.299 * r + 0.587 * g + 0.114 * b; r = g = b = gray; }
           else if (settings.colorMode === 'bw') { const gray = 0.299 * r + 0.587 * g + 0.114 * b; r = g = b = gray >= settings.threshold ? 255 : 0; }
           dPx[di] = clamp(r, 0, 255); dPx[di + 1] = clamp(g, 0, 255); dPx[di + 2] = clamp(b, 0, 255); dPx[di + 3] = 255;
-        } else { dPx[di] = dPx[di + 1] = dPx[di + 2] = dPx[di + 3] = 255; }
+        } else if (fillMode === 'black') { dPx[di] = dPx[di + 1] = dPx[di + 2] = 0; dPx[di + 3] = 255; }
+        else if (fillMode === 'clear') { dPx[di] = dPx[di + 1] = dPx[di + 2] = dPx[di + 3] = 0; }
+        else { dPx[di] = dPx[di + 1] = dPx[di + 2] = dPx[di + 3] = 255; }
       }
     }
+    applyClarity(dstData, outW, outH, settings.clarity);
     applySharpen(dstData, outW, outH, settings.sharpness);
     ctx.putImageData(dstData, 0, 0);
     return out;
@@ -1256,7 +1517,7 @@
   async function exportPDF(list) {
     const images = itemCanvases(list);
     for (const im of images) {
-      const bin = atob(im.canvas.toDataURL('image/jpeg', 0.92).split(',')[1]);
+      const bin = atob(flatJpeg(im.canvas).split(',')[1]);
       im.bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
     }
     const pages = settings.outSize === 'stitch' ? layoutStitch(images) : layoutPerPage(images);
@@ -1358,6 +1619,7 @@
       const rs = Math.min((cw - 8) / outC.width, (ch - 8) / outC.height);
       const rw = outC.width * rs, rh = outC.height * rs;
       pCtx.drawImage(outC, (cw - rw) / 2, (ch - rh) / 2, rw, rh);
+      if (showGrid) drawGridOverlay((cw - rw) / 2, (ch - rh) / 2, rw, rh);
       return;
     }
     const scale = Math.min((cw - 8) / it.w, (ch - 8) / it.h); previewScale = scale;
@@ -1457,6 +1719,18 @@
   }
 
   buildKnobs(); buildTransformKnobs(); initExportSelects(); renderStackList(); drawPreview(); refreshAllKnobs();
+
+  // 가로모드: 스택목록·조작 버튼을 우측 컨트롤 상단으로 옮겨 디스플레이가 좌측 전체를 쓰게 한다
+  const mqLand = window.matchMedia('(orientation: landscape)');
+  const placeLayout = () => {
+    const stageEl = document.querySelector('.stage');
+    const tr = document.querySelector('.transport'), strip = document.querySelector('.stack-strip');
+    if (mqLand.matches) $('sideTop').append(strip, tr);
+    else stageEl.append(tr, strip);
+    requestAnimationFrame(() => drawPreview());
+  };
+  if (mqLand.addEventListener) mqLand.addEventListener('change', placeLayout); else mqLand.addListener(placeLayout);
+  placeLayout();
 
   $('vwEdit').onclick = () => { setView('edit'); drawPreview(); };
   $('vwResult').onclick = () => { if (!currentItem()) { toast('사진이 없습니다'); return; } setView('result'); drawPreview(); };
