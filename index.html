@@ -1051,7 +1051,12 @@
         if (!cur()) return;
         freeMode = !freeMode;
         fourPointMode = false; previewCanvas.style.cursor = '';
-        if (freeMode) { setView('result'); toast('결과 화면의 모서리를 드래그하세요 (나머지 3점 고정)'); }
+        if (freeMode) {
+          // 지정영역을 원본 이미지의 70% 크기(가운데 정렬)로 설정
+          const it = cur(); pushUndo(); markCustom(it);
+          it.quad = defaultQuad(it.w, it.h, 0.15); it.tf = newTf();
+          setView('result'); toast('영역을 원본의 70%로 설정 · 모서리를 드래그하세요 (나머지 3점 고정)');
+        }
         else setView('result');
         drawPreview();
       }
