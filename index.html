@@ -268,14 +268,19 @@
     .stack-strip-tools { padding: 6px 0 6px 8px; --knob-size: 28px; }
     .stack-strip-tools .kbx { width: 64px; }
 
-    .sidebar-right { max-height: 36dvh; padding: 6px max(6px, env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)); gap: 6px; flex-shrink: 0; }
-    .knob-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); --knob-size: clamp(26px, 8vw, 36px); gap: 4px; }
+    .sidebar-right { max-height: 40dvh; padding: 6px max(6px, env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)); gap: 6px; flex-shrink: 0; }
+    .knob-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); --knob-size: clamp(24px, 7vw, 34px); gap: 4px; }
   }
 
   @media (max-height: 520px) and (max-width: 900px) {
     .sidebar-right { max-height: 46dvh; }
     .stack-strip-head { display: none; }
   }
+
+  .seg { display: inline-flex; gap: 4px; flex-shrink: 0; }
+  .seg button { padding: 2px 10px; font-size: 11px; border-radius: 999px; }
+  .canvas-card-head { gap: 8px; }
+  #quadHint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 </style>
 </head>
 <body>
@@ -322,7 +327,7 @@
       <div class="canvas-grid">
         <div class="canvas-card">
           <div class="canvas-card-head">
-            <span>원본 / 영역 지정</span>
+            <div class="seg"><button id="vwEdit" class="toggle-on">영역</button><button id="vwResult">결과</button></div>
             <span id="quadHint">꼭짓점·변·면을 드래그하세요</span>
           </div>
           <div class="canvas-wrap" id="previewWrap">
@@ -369,6 +374,7 @@
 
     <aside class="sidebar-right">
       <section class="ctrl-section"><div class="knob-grid" id="regionKnobs"></div></section>
+      <section class="ctrl-section"><div class="knob-grid" id="xfKnobs"></div></section>
       <section class="ctrl-section"><div class="knob-grid" id="toneKnobs"></div></section>
     </aside>
   </div>
@@ -415,6 +421,9 @@
   let loupeScreenPos = null;
   let previewScale = 1, previewOffsetX = 0, previewOffsetY = 0;
   let presetIdx = 0;
+  let viewMode = 'edit';
+  let lastTfUndo = 0;
+  let lastPvItem = null;
 
   const $ = id => document.getElementById(id);
   const previewCanvas = $('preview');
@@ -469,6 +478,74 @@
     { x: w * (1 - pad), y: h * (1 - pad) }, { x: w * pad, y: h * (1 - pad) }
   ];
 
+  /* ===== 변환(기울이기/회전/반전) ===== */
+  const newTf = () => ({ v: 0, h: 0, rot: 0, r90: 0, flip: 0 });
+  const effTf = it => {
+    if (!it) return newTf();
+    if (items[0] && items[0] !== it && !it.custom) return items[0].tf || newTf();
+    return it.tf || (it.tf = newTf());
+  };
+  const tfActive = it => { const t = effTf(it); return !!(t.v || t.h || t.rot || t.r90 || t.flip); };
+
+  // 사용자가 지정한 영역(quad)에 기울이기·회전·90°·반전을 적용한 "실제 출력 영역"
+  function effectiveQuad(it) {
+    const t = effTf(it);
+    let out = it.quad.map(p => ({ x: p.x, y: p.y }));
+    if (t.v || t.h || t.rot) {
+      const q = out;
+      const cx = q.reduce((s, p) => s + p.x, 0) / 4, cy = q.reduce((s, p) => s + p.y, 0) / 4;
+      let ux = (q[1].x - q[0].x) + (q[2].x - q[3].x), uy = (q[1].y - q[0].y) + (q[2].y - q[3].y);
+      const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+      const vx = -uy, vy = ux;
+      const co = q.map(p => { const dx = p.x - cx, dy = p.y - cy; return { a: dx * ux + dy * uy, b: dx * vx + dy * vy }; });
+      const hw = Math.max(1e-6, ...co.map(c => Math.abs(c.a)));
+      const hh = Math.max(1e-6, ...co.map(c => Math.abs(c.b)));
+      const kv = (t.v / 100) * 0.5, kh = (t.h / 100) * 0.5;
+      const rad = (-t.rot * Math.PI) / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+      out = co.map(c => {
+        const a1 = c.a * (1 + kv * (c.b / hh));
+        const b1 = c.b * (1 + kh * (c.a / hw));
+        const a2 = a1 * cs - b1 * sn, b2 = a1 * sn + b1 * cs;
+        return { x: cx + a2 * ux + b2 * vx, y: cy + a2 * uy + b2 * vy };
+      });
+    }
+    for (let i = 0; i < (t.r90 || 0); i++) out = [out[3], out[0], out[1], out[2]];
+    if (t.flip & 1) out = [out[1], out[0], out[3], out[2]];
+    if (t.flip & 2) out = [out[3], out[2], out[1], out[0]];
+    return out;
+  }
+
+  function setView(mode) {
+    viewMode = mode;
+    $('vwEdit').classList.toggle('toggle-on', mode === 'edit');
+    $('vwResult').classList.toggle('toggle-on', mode === 'result');
+    if (mode === 'result') $('quadHint').textContent = '결과 미리보기 · 화면을 탭하면 영역 편집';
+    else if (!fourPointMode) $('quadHint').textContent = '꼭짓점·변·면을 드래그하세요';
+  }
+
+  function setTf(key, val) {
+    const it = currentItem(); if (!it) return;
+    const now = Date.now();
+    if (now - lastTfUndo > 700) pushUndo();
+    lastTfUndo = now;
+    markCustom(it);
+    it.tf[key] = val;
+    if (viewMode !== 'result') setView('result');
+  }
+
+  function getPreviewSource(it) {
+    if (it._pv) return it._pv;
+    const sc = Math.min(1, 1400 / Math.max(it.w, it.h));
+    let c = it.srcCanvas;
+    if (sc < 1) {
+      c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(it.w * sc)); c.height = Math.max(1, Math.round(it.h * sc));
+      c.getContext('2d').drawImage(it.srcCanvas, 0, 0, c.width, c.height);
+    }
+    it._pv = { canvas: c, scale: c.width / it.w, w: c.width, h: c.height, data: null };
+    return it._pv;
+  }
+
   function syncFollowers() {
     if (items.length < 2) return;
     const base = items[0];
@@ -481,6 +558,7 @@
 
   function markCustom(it) {
     if (!it || items[0] === it || it.custom) return;
+    it.tf = { ...effTf(items[0]) };
     it.custom = true;
     renderStackList();
   }
@@ -489,7 +567,7 @@
     const it = currentItem();
     if (!it) return;
     undoStack.push({
-      id: it.id, custom: !!it.custom, deskewDeg: it.deskewDeg || 0,
+      id: it.id, custom: !!it.custom, deskewDeg: it.deskewDeg || 0, tf: { ...(it.tf || newTf()) },
       quad: it.quad.map(p => ({ ...p })), settings: { ...settings }
     });
     if (undoStack.length > 30) undoStack.shift();
@@ -503,6 +581,7 @@
       items[idx].quad = snap.quad;
       items[idx].custom = snap.custom;
       items[idx].deskewDeg = snap.deskewDeg;
+      items[idx].tf = snap.tf || newTf();
       activeIndex = idx;
     }
     settings = { ...settings, ...snap.settings };
@@ -614,7 +693,7 @@
       const deg = clamp(ratio, 0, 1) * 270;
       dial.style.setProperty('--deg', `${deg}deg`);
       dial.style.setProperty('--needle', `${-135 + deg}deg`);
-      valEl.textContent = cfg.type === 'range' ? String(v) : (cfg.options.find(o => o.value === v)?.text ?? String(v));
+      valEl.textContent = cfg.type === 'range' ? (cfg.format ? cfg.format(v) : String(v)) : (cfg.options.find(o => o.value === v)?.text ?? String(v));
       el.classList.toggle('on', v !== cfg.defaultValue);
     };
 
@@ -644,12 +723,13 @@
     });
     el.addEventListener('pointerup', e => {
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-      if (cfg.type === 'action' && cfg.onAction) { cfg.onAction(); updateVisual(); }
+      /* 액션은 click에서만 실행 */
     });
     el.addEventListener('click', () => {
       if (moved) { moved = false; return; }
       if (cfg.type === 'action') { cfg.onAction?.(); updateVisual(); }
       else {
+        if (cfg.type !== 'option') return;
         const idx = cfg.options.findIndex(o => o.value === cfg.getValue());
         applyValue(cfg.options[(idx + 1) % cfg.options.length].value);
       }
@@ -678,7 +758,7 @@
       parent: rp, label: '영역지정', type: 'action', isOn: () => fourPointMode, onText: '지정중',
       onAction: () => {
         if (!currentItem()) return;
-        fourPointMode = true; fourPointTemp = [];
+        fourPointMode = true; fourPointTemp = []; setView('edit');
         $('quadHint').textContent = '4개 꼭짓점을 차례로 클릭 (0/4) · Esc 취소';
         previewCanvas.style.cursor = 'crosshair'; drawPreview();
       }
@@ -692,7 +772,7 @@
       parent: rp, label: '초기화', type: 'action',
       onAction: () => {
         const it = currentItem(); if (!it) return;
-        pushUndo(); markCustom(it); it.quad = defaultQuad(it.w, it.h); it.deskewDeg = 0;
+        pushUndo(); markCustom(it); it.quad = defaultQuad(it.w, it.h); it.deskewDeg = 0; it.tf = newTf(); setView('edit');
         fourPointMode = false; previewCanvas.style.cursor = '';
         $('quadHint').textContent = '꼭짓점·변·면을 드래그하세요';
         drawPreview(); toast('영역 및 수평 초기화');
@@ -727,6 +807,53 @@
         settings = { ...settings, ...p, threshold: p.threshold ?? settings.threshold };
         saveSettings(); refreshAllKnobs(); drawPreview(); toast(`프리셋: ${p.name}`);
       }
+    });
+  }
+
+  function buildTransformKnobs() {
+    const xp = $('xfKnobs');
+    const cur = () => currentItem();
+    const fmtDeg = v => `${v > 0 ? '+' : ''}${v}°`;
+    createKnob({
+      parent: xp, label: '세로기울', type: 'range', min: -100, max: 100, step: 1, defaultValue: 0,
+      getValue: () => effTf(cur()).v, setValue: v => setTf('v', v)
+    });
+    createKnob({
+      parent: xp, label: '가로기울', type: 'range', min: -100, max: 100, step: 1, defaultValue: 0,
+      getValue: () => effTf(cur()).h, setValue: v => setTf('h', v)
+    });
+    createKnob({
+      parent: xp, label: '회전', type: 'range', min: -45, max: 45, step: 0.5, defaultValue: 0, format: fmtDeg,
+      getValue: () => effTf(cur()).rot, setValue: v => setTf('rot', v)
+    });
+    createKnob({
+      parent: xp, label: '90°회전', type: 'action',
+      isOn: () => !!cur() && effTf(cur()).r90 !== 0, onText: '', isEnabled: () => !!cur(),
+      statusText: () => '0°',
+      onAction: () => {
+        const it = cur(); if (!it) return;
+        setTf('r90', (effTf(it).r90 + 1) % 4); drawPreview(); setTimeout(refreshAllKnobs, 0);
+      }
+    });
+    createKnob({
+      parent: xp, label: '반전', type: 'option', defaultValue: 0,
+      options: [{ value: 0, text: '없음' }, { value: 1, text: '좌우' }, { value: 2, text: '상하' }, { value: 3, text: '좌우+상하' }],
+      getValue: () => effTf(cur()).flip, setValue: v => setTf('flip', v)
+    });
+    createKnob({
+      parent: xp, label: '자유변형', type: 'action', isEnabled: () => !!cur(),
+      onAction: () => {
+        if (!cur()) return;
+        setView('edit'); drawPreview();
+        toast('꼭짓점을 자유롭게 드래그하세요');
+      }
+    });
+    // 90°회전 노브는 현재 각도를 값으로 보여준다
+    const rotKnob = xp.children[3];
+    const rotVal = rotKnob.querySelector('.knob-value');
+    knobUpdaters.push(() => {
+      const r = cur() ? effTf(cur()).r90 * 90 : 0;
+      rotVal.textContent = `${r}°`;
     });
   }
 
@@ -833,7 +960,7 @@
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name: file.name, createdAt: file.lastModified || Date.now(),
       srcCanvas: c, thumbUrl: tc.toDataURL('image/jpeg', 0.65),
-      w: c.width, h: c.height, quad: defaultQuad(c.width, c.height), deskewDeg: 0
+      w: c.width, h: c.height, quad: defaultQuad(c.width, c.height), deskewDeg: 0, tf: newTf()
     });
   }
 
@@ -851,7 +978,7 @@
         id: `${Date.now()}_${p}_${Math.random().toString(36).slice(2, 6)}`,
         name: `${base}_p${String(p).padStart(2, '0')}.png`, createdAt: Date.now() + p,
         srcCanvas: c, thumbUrl: c.toDataURL('image/jpeg', 0.6),
-        w: c.width, h: c.height, quad: defaultQuad(c.width, c.height, 0), deskewDeg: 0
+        w: c.width, h: c.height, quad: defaultQuad(c.width, c.height, 0), deskewDeg: 0, tf: newTf()
       });
     }
     return pdf.numPages;
@@ -903,9 +1030,10 @@
 
   function computeOutputCanvas(it, forExport = false) {
     syncFollowers();
-    const q = it.quad;
-    let outW = Math.max(100, Math.round(Math.max(Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y), Math.hypot(q[2].x - q[3].x, q[2].y - q[3].y))));
-    let outH = Math.max(100, Math.round(Math.max(Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y), Math.hypot(q[2].x - q[1].x, q[2].y - q[1].y))));
+    const qFull = effectiveQuad(it);
+    const edge = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    let outW = Math.max(100, Math.round(Math.max(edge(qFull[0], qFull[1]), edge(qFull[3], qFull[2]))));
+    let outH = Math.max(100, Math.round(Math.max(edge(qFull[0], qFull[3]), edge(qFull[1], qFull[2]))));
     if (settings.outSize === 'a4p') { outW = 1654; outH = 2339; }
     else if (settings.outSize === 'a4l') { outW = 2339; outH = 1654; }
     if (!forExport) {
@@ -913,21 +1041,35 @@
       outW = Math.max(64, Math.round(outW * s)); outH = Math.max(64, Math.round(outH * s));
     }
 
-    let source = it.srcCanvas, quad = q;
+    // 미리보기는 축소본으로 계산해서 노브를 돌려도 가볍게 동작
+    const pv = forExport ? null : getPreviewSource(it);
+    if (pv) {
+      if (lastPvItem && lastPvItem !== it && lastPvItem._pv) lastPvItem._pv.data = null;
+      lastPvItem = it;
+    }
+    const k = pv ? pv.scale : 1;
+    const W = pv ? pv.w : it.w, SH = pv ? pv.h : it.h;
+    let source = pv ? pv.canvas : it.srcCanvas;
+    let quad = qFull.map(p => ({ x: p.x * k, y: p.y * k }));
+    let sPx = null;
+
     if (Math.abs(it.deskewDeg || 0) >= 0.15) {
       const rad = (it.deskewDeg * Math.PI) / 180;
-      const tmp = document.createElement('canvas'); tmp.width = it.w; tmp.height = it.h;
+      const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = SH;
       const tctx = tmp.getContext('2d');
-      tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, it.w, it.h);
-      tctx.save(); tctx.translate(it.w / 2, it.h / 2); tctx.rotate(rad); tctx.drawImage(it.srcCanvas, -it.w / 2, -it.h / 2); tctx.restore();
+      tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, W, SH);
+      tctx.save(); tctx.translate(W / 2, SH / 2); tctx.rotate(rad); tctx.drawImage(source, -W / 2, -SH / 2); tctx.restore();
       source = tmp;
       const cos = Math.cos(rad), sin = Math.sin(rad);
-      quad = q.map(p => { const dx = p.x - it.w / 2, dy = p.y - it.h / 2; return { x: it.w / 2 + dx * cos - dy * sin, y: it.h / 2 + dx * sin + dy * cos }; });
+      quad = quad.map(p => { const dx = p.x - W / 2, dy = p.y - SH / 2; return { x: W / 2 + dx * cos - dy * sin, y: SH / 2 + dx * sin + dy * cos }; });
+    } else if (pv) {
+      if (!pv.data) pv.data = pv.canvas.getContext('2d').getImageData(0, 0, W, SH).data;
+      sPx = pv.data;
     }
+    if (!sPx) sPx = source.getContext('2d').getImageData(0, 0, W, SH).data;
 
     const out = document.createElement('canvas'); out.width = outW; out.height = outH;
     const ctx = out.getContext('2d');
-    const sPx = source.getContext('2d').getImageData(0, 0, it.w, it.h).data;
     const dstData = ctx.createImageData(outW, outH);
     const dPx = dstData.data;
 
@@ -940,14 +1082,23 @@
     for (let y = 0; y < outH; y++) {
       for (let x = 0; x < outW; x++) {
         const denom = H[6] * x + H[7] * y + 1;
-        const sx = Math.round((H[0] * x + H[1] * y + H[2]) / denom);
-        const sy = Math.round((H[3] * x + H[4] * y + H[5]) / denom);
+        const fx = (H[0] * x + H[1] * y + H[2]) / denom;
+        const fy = (H[3] * x + H[4] * y + H[5]) / denom;
         const di = (y * outW + x) * 4;
-        if (sx >= 0 && sx < it.w && sy >= 0 && sy < it.h) {
-          const si = (sy * it.w + sx) * 4;
-          let r = contrastF * (sPx[si] + bright - 128) + 128;
-          let g = contrastF * (sPx[si + 1] + bright - 128) + 128;
-          let b = contrastF * (sPx[si + 2] + bright - 128) + 128;
+        if (fx >= -0.5 && fx < W - 0.5 && fy >= -0.5 && fy < SH - 0.5) {
+          const px = fx < 0 ? 0 : (fx > W - 1 ? W - 1 : fx);
+          const py = fy < 0 ? 0 : (fy > SH - 1 ? SH - 1 : fy);
+          const x0 = px | 0, y0 = py | 0;
+          const x1 = x0 + 1 < W ? x0 + 1 : x0, y1 = y0 + 1 < SH ? y0 + 1 : y0;
+          const ax = px - x0, ay = py - y0;
+          const i00 = (y0 * W + x0) * 4, i10 = (y0 * W + x1) * 4, i01 = (y1 * W + x0) * 4, i11 = (y1 * W + x1) * 4;
+          const w00 = (1 - ax) * (1 - ay), w10 = ax * (1 - ay), w01 = (1 - ax) * ay, w11 = ax * ay;
+          let r = sPx[i00] * w00 + sPx[i10] * w10 + sPx[i01] * w01 + sPx[i11] * w11;
+          let g = sPx[i00 + 1] * w00 + sPx[i10 + 1] * w10 + sPx[i01 + 1] * w01 + sPx[i11 + 1] * w11;
+          let b = sPx[i00 + 2] * w00 + sPx[i10 + 2] * w10 + sPx[i01 + 2] * w01 + sPx[i11 + 2] * w11;
+          r = contrastF * (r + bright - 128) + 128;
+          g = contrastF * (g + bright - 128) + 128;
+          b = contrastF * (b + bright - 128) + 128;
           if (flattenAmt > 0) {
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
             if (lum > 140) { const lift = (255 - lum) * flattenAmt * 0.65; r += lift; g += lift; b += lift; }
@@ -1116,6 +1267,13 @@
     previewCanvas.width = cw; previewCanvas.height = ch; pCtx.clearRect(0, 0, cw, ch);
     const it = currentItem();
     if (!it) { pCtx.fillStyle = '#5f6b80'; pCtx.font = '13px sans-serif'; pCtx.textAlign = 'center'; pCtx.fillText('파일을 열어주세요', cw / 2, ch / 2); return; }
+    if (viewMode === 'result' && !showOriginal && !fourPointMode) {
+      const outC = computeOutputCanvas(it, false);
+      const rs = Math.min((cw - 8) / outC.width, (ch - 8) / outC.height);
+      const rw = outC.width * rs, rh = outC.height * rs;
+      pCtx.drawImage(outC, (cw - rw) / 2, (ch - rh) / 2, rw, rh);
+      return;
+    }
     const scale = Math.min((cw - 8) / it.w, (ch - 8) / it.h); previewScale = scale;
     const dw = it.w * scale, dh = it.h * scale;
     previewOffsetX = (cw - dw) / 2; previewOffsetY = (ch - dh) / 2;
@@ -1132,6 +1290,11 @@
     const pts = it.quad.map(toScr);
     pCtx.beginPath(); pCtx.moveTo(pts[0].x, pts[0].y); pts.slice(1).forEach(p => pCtx.lineTo(p.x, p.y)); pCtx.closePath();
     pCtx.strokeStyle = '#19e0ff'; pCtx.lineWidth = 1.5; pCtx.stroke();
+    if (tfActive(it)) {
+      const ep = effectiveQuad(it).map(toScr);
+      pCtx.save(); pCtx.setLineDash([6, 4]); pCtx.strokeStyle = '#ffb020'; pCtx.lineWidth = 1.5;
+      pCtx.beginPath(); pCtx.moveTo(ep[0].x, ep[0].y); ep.slice(1).forEach(p => pCtx.lineTo(p.x, p.y)); pCtx.closePath(); pCtx.stroke(); pCtx.restore();
+    }
     pts.forEach(p => { pCtx.beginPath(); pCtx.arc(p.x, p.y, 7, 0, Math.PI * 2); pCtx.fillStyle = '#00a8ff'; pCtx.fill(); pCtx.strokeStyle = '#fff'; pCtx.stroke(); });
     if (dragState?.mode === 'corner' && loupeScreenPos) drawCornerLoupe(it, dragState.idx, loupeScreenPos);
   }
@@ -1142,6 +1305,7 @@
   }
 
   previewCanvas.addEventListener('pointerdown', e => {
+    if (viewMode === 'result' && currentItem()) { setView('edit'); drawPreview(); return; }
     const it = currentItem(); if (!it) return;
     const pt = canvasToImageCoords(e);
     if (fourPointMode) {
@@ -1187,7 +1351,7 @@
 
   $('btnReset').onclick = () => {
     settings = { ...DEFAULT_SETTINGS, sortMode: settings.sortMode }; saveSettings();
-    const it = currentItem(); if (it) { pushUndo(); it.quad = defaultQuad(it.w, it.h); it.deskewDeg = 0; }
+    const it = currentItem(); if (it) { pushUndo(); it.quad = defaultQuad(it.w, it.h); it.deskewDeg = 0; it.tf = newTf(); }
     refreshAllKnobs(); drawPreview(); toast('초기화 완료');
   };
 
@@ -1206,7 +1370,18 @@
     window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   }
 
-  buildKnobs(); initExportSelects(); renderStackList(); drawPreview();
+  buildKnobs(); buildTransformKnobs(); initExportSelects(); renderStackList(); drawPreview(); refreshAllKnobs();
+
+  $('vwEdit').onclick = () => { setView('edit'); drawPreview(); };
+  $('vwResult').onclick = () => { if (!currentItem()) { toast('사진이 없습니다'); return; } setView('result'); drawPreview(); };
+  window.addEventListener('resize', () => drawPreview());
+  let lastDim = '';
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      const w = $('previewWrap'); const key = w.clientWidth + 'x' + w.clientHeight;
+      if (key !== lastDim) { lastDim = key; requestAnimationFrame(() => drawPreview()); }
+    }).observe($('previewWrap'));
+  }
 })();
 </script>
 </body>
