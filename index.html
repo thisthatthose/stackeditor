@@ -624,6 +624,8 @@
   const quadSig = it => it.quad.map(p => p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(';') + '|' + JSON.stringify(effTf(it));
   const applyH = (H, x, y) => { const d = H[6] * x + H[7] * y + 1; return { x: (H[0] * x + H[1] * y + H[2]) / d, y: (H[3] * x + H[4] * y + H[5]) / d }; };
   const UNIT = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+  // 자유변형 조절점: 이미지 영역의 70% 크기(가운데 정렬) 사각형의 네 꼭짓점
+  const CTRL = [{ x: 0.15, y: 0.15 }, { x: 0.85, y: 0.15 }, { x: 0.85, y: 0.85 }, { x: 0.15, y: 0.85 }];
 
   // 현재 출력 해상도(미리보기 축소 전)
   function outDims(it) {
@@ -1052,10 +1054,10 @@
         freeMode = !freeMode;
         fourPointMode = false; previewCanvas.style.cursor = '';
         if (freeMode) {
-          // 지정영역을 원본 이미지의 70% 크기(가운데 정렬)로 설정
+          // 이미지는 전체 그대로, 조절점 영역만 이미지의 70% 크기
           const it = cur(); pushUndo(); markCustom(it);
-          it.quad = defaultQuad(it.w, it.h, 0.15); it.tf = newTf();
-          setView('result'); toast('영역을 원본의 70%로 설정 · 모서리를 드래그하세요 (나머지 3점 고정)');
+          it.quad = defaultQuad(it.w, it.h, 0); it.tf = newTf();
+          setView('result'); toast('네 꼭짓점 중 하나를 드래그하세요 (나머지 3점 고정)');
         }
         else setView('result');
         drawPreview();
@@ -1706,10 +1708,10 @@
       if (showGrid) drawGridOverlay(fx0, fy0, rw, rh);
       if (freeMode) {
         freeFrame = { x: fx0, y: fy0, w: rw, h: rh };
-        const corners = UNIT.map((u, i) => (dragState?.mode === 'free' && dragState.idx === i && dragState.cur)
+        const corners = CTRL.map((u, i) => (dragState?.mode === 'free' && dragState.idx === i && dragState.cur)
           ? dragState.cur : { x: fx0 + u.x * rw, y: fy0 + u.y * rh });
         pCtx.save(); pCtx.setLineDash([6, 4]); pCtx.strokeStyle = '#ffb020'; pCtx.lineWidth = 1.5;
-        pCtx.strokeRect(fx0, fy0, rw, rh); pCtx.restore();
+        pCtx.beginPath(); pCtx.moveTo(corners[0].x, corners[0].y); corners.slice(1).forEach(c => pCtx.lineTo(c.x, c.y)); pCtx.closePath(); pCtx.stroke(); pCtx.restore();
         corners.forEach((p, i) => {
           pCtx.beginPath(); pCtx.arc(p.x, p.y, 9, 0, Math.PI * 2); pCtx.fillStyle = '#00a8ff'; pCtx.fill();
           pCtx.strokeStyle = '#fff'; pCtx.lineWidth = 1.5; pCtx.stroke();
@@ -1754,7 +1756,7 @@
     const r = previewCanvas.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
     const f = freeFrame;
-    const idx = UNIT.findIndex(u => Math.hypot(f.x + u.x * f.w - mx, f.y + u.y * f.h - my) < 26);
+    const idx = CTRL.findIndex(u => Math.hypot(f.x + u.x * f.w - mx, f.y + u.y * f.h - my) < 26);
     if (idx < 0) return;
     const dims = outDims(it);
     pushUndo(); markCustom(it);
@@ -1770,7 +1772,7 @@
     const r = previewCanvas.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top, f = dragState.frame;
     const u = clamp((mx - f.x) / f.w, -1, 2), v = clamp((my - f.y) / f.h, -1, 2);
-    const c2 = UNIT.map((p, i) => i === dragState.idx ? { x: u, y: v } : p);
+    const c2 = CTRL.map((p, i) => i === dragState.idx ? { x: u, y: v } : p);
     // 볼록 사각형일 때만 반영
     let sign = 0, ok = true;
     for (let i = 0; i < 4; i++) {
@@ -1781,7 +1783,7 @@
     }
     dragState.cur = { x: f.x + u * f.w, y: f.y + v * f.h };
     if (ok) {
-      const Tinv = computeHomography(c2, UNIT);
+      const Tinv = computeHomography(c2, CTRL);
       const nq = UNIT.map(o => { const t = applyH(Tinv, o.x, o.y); return applyH(dragState.M0, t.x, t.y); });
       if (nq.every(p => isFinite(p.x) && isFinite(p.y) && Math.abs(p.x) < 1e6 && Math.abs(p.y) < 1e6)) {
         it.quad = nq; it.tf = newTf(); it.fixDim.sig = quadSig(it);
