@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stack-editor-v1';
+const CACHE_NAME = 'stack-editor-v2';
 const ASSETS = [
   './',
   './index.html',
